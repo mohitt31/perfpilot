@@ -38,6 +38,20 @@ def _memory_bytes() -> int:
         return 1
 
 
+def _cpu_model(cpuinfo_path: str = "/proc/cpuinfo") -> str:
+    """Read the CPU model name on Linux, where platform.processor() is often just the arch."""
+    if platform.system() == "Linux":
+        try:
+            with open(cpuinfo_path, encoding="utf-8", errors="replace") as cpuinfo:
+                for line in cpuinfo:
+                    key, sep, value = line.partition(":")
+                    if sep and key.strip() == "model name" and value.strip():
+                        return value.strip()
+        except OSError:
+            pass
+    return platform.processor() or platform.machine() or "unavailable"
+
+
 def capture_environment() -> EnvironmentInfo:
     compiler_path = shutil.which("c++") or "unavailable"
     compiler_version = _first_line([compiler_path, "--version"])
@@ -47,7 +61,7 @@ def capture_environment() -> EnvironmentInfo:
             os=platform.system() or "unavailable",
             kernel=platform.release() or "unavailable",
             architecture=platform.machine() or "unavailable",
-            cpu_model=platform.processor() or platform.machine() or "unavailable",
+            cpu_model=_cpu_model(),
             logical_cpu_count=os.cpu_count() or 1,
             memory_bytes=_memory_bytes(),
             cpu_governor=None,

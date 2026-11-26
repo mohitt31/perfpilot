@@ -121,3 +121,20 @@ def test_broken_baseline_is_terminal_and_evidence_is_valid(tmp_path: Path) -> No
     assert "benchmark" not in command_ids
     assert not result.bundle.candidates
     load_and_validate_bundle(output)
+
+
+def test_linux_cpu_model_comes_from_cpuinfo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perfpilot.ingest import environment
+
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(
+        "processor\t: 0\nvendor_id\t: AuthenticAMD\n"
+        "model name\t: AMD EPYC 7763 64-Core Processor\nflags\t\t: fpu\n"
+    )
+    monkeypatch.setattr(environment.platform, "system", lambda: "Linux")
+    assert environment._cpu_model(str(cpuinfo)) == "AMD EPYC 7763 64-Core Processor"
+
+    monkeypatch.setattr(environment.platform, "processor", lambda: "x86_64")
+    assert environment._cpu_model(str(tmp_path / "missing")) == "x86_64"
