@@ -10,9 +10,12 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 
+from perfpilot.audit import AuditReference, audit_verdict, run_audit
+from perfpilot.benchmark import BenchmarkError
 from perfpilot.evidence.io import BundleIntegrityError, load_and_validate_bundle
 from perfpilot.evidence.schema import EvidenceBundle, JobSpec, RunStatus
 from perfpilot.fixture import run_controlled_fixture
+from perfpilot.ingest.pipeline import BaselinePipelineError
 from perfpilot.perfbench import load_suite, score_suite, write_score
 from perfpilot.pipeline import PipelineError, run_full_verification
 from perfpilot.report.render import ReportError, render_reports
@@ -86,6 +89,53 @@ def run_pipeline(
             f"{candidate.candidate_id}: {candidate.decision.value} "
             f"({','.join(candidate.reason_codes)})"
         )
+
+
+@app.command("audit")
+def audit(
+    job_path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+    output: Annotated[Path, typer.Option("--output", "-o")],
+    case_id: Annotated[str, typer.Option("--case-id")],
+    candidate_commit: Annotated[str, typer.Option("--candidate-commit")],
+    reference_url: Annotated[str, typer.Option("--reference-url")],
+    title: Annotated[str, typer.Option("--title")],
+) -> None:
+    """Referee audit of a known human fix (NOT a blinded agent evaluation)."""
+    try:
+        job = JobSpec.model_validate_json(job_path.read_text(encoding="utf-8"))
+    except (OSError, ValidationError) as exc:
+        _validation_error(f"invalid job specification: {exc}")
+    reference = AuditReference(case_id, candidate_commit, reference_url, title)
+    error: str | None = None
+    try:
+        run_audit(job, reference, output)
+    except (BaselinePipelineError, BenchmarkError) as exc:
+        error = str(exc)
+    try:
+        bundle = load_and_validate_bundle(output)
+    except (OSError, ValidationError, BundleIntegrityError) as exc:
+        _validation_error(f"audit produced no valid evidence bundle: {error or exc}")
+    candidate = bundle.candidates[0] if bundle.candidates else None
+    summary = {
+        "case_id": case_id,
+        "mode": "referee_audit_not_blinded",
+        "run_id": bundle.run_id,
+        "status": bundle.status.value,
+        "verdict": audit_verdict(bundle).value,
+        "error": error,
+        "aa_p95_abs_diff": (
+            bundle.calibration.p95_absolute_pair_difference_fraction
+            if bundle.calibration
+            else None
+        ),
+        "reason": candidate.reason_codes[0] if candidate else None,
+        "median_speedup_fraction": candidate.observed_speedup_fraction if candidate else None,
+        "confidence_interval_fraction": (
+            candidate.confidence_interval_fraction if candidate else None
+        ),
+        "adjusted_p_value": candidate.adjusted_p_value if candidate else None,
+    }
+    typer.echo(json.dumps(summary, sort_keys=True))
 
 
 @app.command("report")
